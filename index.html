@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schema</title>
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,Roboto}
+body{margin:0;padding:16px;background:#f4f6f8}
+.container{max-width:1000px;margin:auto;background:#fff;border-radius:12px;padding:16px}
+.flex{display:flex;gap:12px}
+.col{flex:1}
+.card{background:#fafafa;border-radius:10px;padding:12px;margin-top:12px}
+.players{max-height:300px;overflow:auto;border:1px dashed #ddd;border-radius:8px;padding:6px}
+.player{display:flex;justify-content:space-between;align-items:center;padding:6px;border-bottom:1px solid #eee;gap:6px}
+button{padding:8px 12px;border-radius:8px;border:none;background:#0b74de;color:#fff;font-weight:600}
+button.ghost{background:#fff;color:#0b74de;border:1px solid #0b74de}
+button.danger{background:#d33}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px;border-bottom:1px solid #eaeaea}
+input,select{padding:6px;border-radius:6px;border:1px solid #ccc}
+.actions{display:flex;gap:6px;flex-wrap:wrap}
+.small{font-size:13px;color:#666}
+@media(max-width:700px){.flex{flex-direction:column}}
+</style>
+</head>
+<body>
+
+<div class="container">
+<h2>Match Scheduler</h2>
+<div id="statusMsg" class="small"></div>
+
+<div class="flex">
+<div class="col">
+<h3>Spelers</h3>
+<div class="actions">
+<input id="newPlayer" placeholder="Naam speler">
+<button id="btnAddPlayer">Toevoegen</button>
+<button class="ghost" id="btnExportPlayers">Export CSV</button>
+<button class="ghost" id="btnImportPlayers">Import CSV</button>
+<button class="danger" id="btnClearPlayers">Wis alles</button>
+</div>
+<div id="playersList" class="players"></div>
+</div>
+
+<div class="col">
+<h3>Ronde</h3>
+<button id="btnGenerateRound">Genereer ronde</button>
+<button class="ghost" id="btnClearRound">Wis ronde</button>
+<div id="roundInfo" class="small"></div>
+</div>
+</div>
+
+<div class="card">
+<h3>Huidige ronde</h3>
+<div id="roundArea" class="small">Nog geen ronde.</div>
+</div>
+
+<div class="card">
+<h3>Wedstrijdgeschiedenis</h3>
+<div id="historyArea" class="small">Geen wedstrijden.</div>
+<div class="actions" style="margin-top:6px">
+<button class="ghost" id="btnImportHistory">Import historie</button>
+<button class="danger" id="btnClearHistory">Wis historie</button>
+</div>
+</div>
+</div>
+
+<input type="file" id="playersFileInput" accept=".csv" hidden>
+<input type="file" id="historyFileInput" accept=".csv" hidden>
+
+<script>
+const KP='ms_players', KH='ms_history';
+let currentRound=[];
+
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2);
+const pairKey=(a,b)=>[a,b].sort().join('|');
+
+const loadPlayers=()=>JSON.parse(localStorage.getItem(KP)||'[]');
+const savePlayers=p=>{localStorage.setItem(KP,JSON.stringify(p));renderPlayers();};
+const loadHistory=()=>JSON.parse(localStorage.getItem(KH)||'[]');
+const saveHistory=h=>{localStorage.setItem(KH,JSON.stringify(h));renderHistory();};
+
+function setStatus(msg, ok=true){
+const el=document.getElementById('statusMsg');
+el.textContent=msg;
+el.style.color=ok?'#2e7d32':'#c62828';
+}
+
+function addPlayer(){
+const n=newPlayer.value.trim();
+if(!n) return;
+const p=loadPlayers();
+if(p.some(x=>x.name===n)) return setStatus('Speler bestaat al',false);
+p.push({id:uid(),name:n,status:'Aanwezig'});
+savePlayers(p);
+newPlayer.value='';
+}
+
+function renderPlayers(){
+playersList.innerHTML='';
+loadPlayers().forEach(p=>{
+const d=document.createElement('div');
+d.className='player';
+d.dataset.id=p.id;
+d.innerHTML=`<strong>${p.name}</strong>
+<select><option>Aanwezig</option><option>Afwezig</option></select>
+<button class="danger">✖</button>`;
+d.querySelector('select').value=p.status;
+d.querySelector('select').onchange=e=>{
+p.status=e.target.value;
+savePlayers(loadPlayers());
+};
+d.querySelector('button').onclick=()=>{
+if(confirm('Verwijderen?')){
+savePlayers(loadPlayers().filter(x=>x.id!==p.id));
+}
+};
+playersList.appendChild(d);
+});
+}
+
+function generateRound(){
+const players=loadPlayers().filter(p=>p.status==='Aanwezig').map(p=>p.name);
+const hist=new Set(loadHistory().map(h=>pairKey(h.p1,h.p2)));
+function solve(rest,round){
+if(rest.length<2) return round;
+const [p,...r]=rest;
+for(let i=0;i<r.length;i++){
+const q=r[i];
+if(hist.has(pairKey(p,q))) continue;
+const next=r.filter((_,j)=>j!==i);
+const res=solve(next,[...round,{p1:p,p2:q}]);
+if(res) return res;
+}
+return null;
+}
+currentRound=solve(players,[])||[];
+const used=currentRound.flatMap(m=>[m.p1,m.p2]);
+roundInfo.textContent=players.filter(p=>!used.includes(p)).join(', ');
+renderRound();
+}
+
+function renderRound(){
+if(!currentRound.length){roundArea.textContent='Geen ronde.';return;}
+let h='<table><tr><th>Speler 1</th><th>Speler 2</th><th>Uitslag</th></tr>';
+currentRound.forEach((m,i)=>{
+h+=`<tr><td>${m.p1}</td><td>${m.p2}</td><td><input id="r${i}" placeholder="2-1"></td></tr>`;
+});
+roundArea.innerHTML=h+'</table><button id="saveRound" class="ghost">Opslaan</button>';
+saveRound.onclick=()=>{
+const h=loadHistory();
+currentRound.forEach((m,i)=>{
+const v=document.getElementById('r'+i).value.trim();
+if(v) h.push({p1:m.p1,p2:m.p2,score:v,date:new Date().toISOString().slice(0,10)});
+});
+saveHistory(h); currentRound=[]; renderRound();
+};
+}
+
+function renderHistory(){
+const h=loadHistory();
+if(!h.length){historyArea.textContent='Geen wedstrijden.';return;}
+let t='<table><tr><th>Datum</th><th>Wedstrijd</th><th>Uitslag</th></tr>';
+h.forEach(m=>t+=`<tr><td>${m.date}</td><td>${m.p1} – ${m.p2}</td><td>${m.score}</td></tr>`);
+historyArea.innerHTML=t+'</table>';
+}
+
+function importPlayers(){
+playersFileInput.value='';
+playersFileInput.onchange=e=>{
+const f=e.target.files[0]; if(!f) return;
+const r=new FileReader();
+r.onload=ev=>{
+try{
+const rows=ev.target.result.split(/\r?\n/).filter(Boolean);
+const ex=loadPlayers(), names=new Set(ex.map(p=>p.name));
+rows.forEach(row=>{
+const [n,s]=row.replace(/"/g,'').split(',');
+if(n && !names.has(n.trim())){
+ex.push({id:uid(),name:n.trim(),status:(s||'Aanwezig').trim()});
+}
+});
+savePlayers(ex);
+setStatus('Spelers geïmporteerd');
+}catch{setStatus('CSV fout',false);}
+};
+r.readAsText(f);
+};
+playersFileInput.click();
+}
+
+function importHistory(){
+historyFileInput.value='';
+historyFileInput.onchange=e=>{
+const f=e.target.files[0]; if(!f) return;
+const r=new FileReader();
+r.onload=ev=>{
+try{
+const rows=ev.target.result.split(/\r?\n/).filter(Boolean);
+saveHistory(rows.map(row=>{
+const [d,p1,p2,s]=row.replace(/"/g,'').split(',');
+return{date:d,p1,p2,score:s};
+}));
+setStatus('Historie geïmporteerd');
+}catch{setStatus('CSV fout',false);}
+};
+r.readAsText(f);
+};
+historyFileInput.click();
+}
+
+btnAddPlayer.onclick=addPlayer;
+btnGenerateRound.onclick=generateRound;
+btnClearRound.onclick=()=>{currentRound=[];renderRound();};
+btnExportPlayers.onclick=()=>{
+const csv=loadPlayers().map(p=>`"${p.name}","${p.status}"`).join('\n');
+const a=document.createElement('a');
+a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+a.download='players.csv'; a.click();
+};
+btnImportPlayers.onclick=importPlayers;
+btnImportHistory.onclick=importHistory;
+btnClearPlayers.onclick=()=>{localStorage.removeItem(KP);renderPlayers();};
+btnClearHistory.onclick=()=>{localStorage.removeItem(KH);renderHistory();};
+
+renderPlayers(); renderHistory();
+</script>
+</body>
+</html>
